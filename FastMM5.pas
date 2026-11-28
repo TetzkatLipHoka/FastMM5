@@ -9128,13 +9128,14 @@ end;
 {Stores a value in a TLS slot of the current thread.  ATLSIndex must be less than CTEBTLSSlotCount.  For such an index
 this is what TlsSetValue does, but without the call into the operating system.}
 procedure SetTEBTLSSlot(ATLSIndex: Cardinal; AValue: Pointer);
+{$ifdef FPC}assembler; nostackframe;{$endif}
 {$ifdef X86ASM}
 asm
   mov dword ptr fs:[eax * 4 + CTEBTLSSlotsOffset], edx
 end;
 {$else}
 asm
-  .noframe
+  {$ifndef FPC}.noframe{$endif}
   mov eax, ecx
   mov qword ptr gs:[rax * 8 + CTEBTLSSlotsOffset], rdx
 end;
