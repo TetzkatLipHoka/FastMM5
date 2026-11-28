@@ -2508,7 +2508,8 @@ asm
   js @MoveLoop
 {$else}
 var
-  LPSource, LPDest: PByte;
+  {PAnsiChar rather than PByte:  compilers before Delphi 2009 cannot index a PByte.}
+  LPSource, LPDest: PAnsiChar;
 begin
   LPSource := Pointer(PAnsiChar(@ASource) + (ACount));
   LPDest := Pointer(PAnsiChar(@ADest) + (ACount));
@@ -2642,7 +2643,8 @@ asm
 {$endif}
 {$else}
 var
-  LPSource, LPDest: PByte;
+  {PAnsiChar rather than PByte:  compilers before Delphi 2009 cannot index a PByte.}
+  LPSource, LPDest: PAnsiChar;
 begin
   LPSource := Pointer(PAnsiChar(@ASource) + (ACount));
   LPDest := Pointer(PAnsiChar(@ADest) + (ACount));
@@ -2696,7 +2698,8 @@ asm
 {$endif}
 {$else}
 var
-  LPSource, LPDest: PByte;
+  {PAnsiChar rather than PByte:  compilers before Delphi 2009 cannot index a PByte.}
+  LPSource, LPDest: PAnsiChar;
 begin
   LPSource := Pointer(PAnsiChar(@ASource) + (ACount));
   LPDest := Pointer(PAnsiChar(@ADest) + (ACount));
@@ -2764,7 +2767,8 @@ asm
 {$endif}
 {$else}
 var
-  LPSource, LPDest: PByte;
+  {PAnsiChar rather than PByte:  compilers before Delphi 2009 cannot index a PByte.}
+  LPSource, LPDest: PAnsiChar;
 begin
   LPSource := Pointer(PAnsiChar(@ASource) + (ACount));
   LPDest := Pointer(PAnsiChar(@ADest) + (ACount));
@@ -2819,7 +2823,8 @@ asm
 {$endif}
 {$else}
 var
-  LPSource, LPDest: PByte;
+  {PAnsiChar rather than PByte:  compilers before Delphi 2009 cannot index a PByte.}
+  LPSource, LPDest: PAnsiChar;
 begin
   LPSource := Pointer(PAnsiChar(@ASource) + (ACount));
   LPDest := Pointer(PAnsiChar(@ADest) + (ACount));
