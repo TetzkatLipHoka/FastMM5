@@ -108,10 +108,21 @@ interface
   {.$DEFINE USE_CDECL}
 {$IFEND}
 
-{$IF ( CompilerVersion >= 30 ) AND ( CompilerVersion <= 32 )} // 10 Seattle - 10.2 Tokyo
+// ZLIB_132 = die Unit bindet die zlib-1.3.2-Objekte aus dem Tsukiko-Fix ZLIB132.
+// Ohne installierten Fix abschalten, dann gelten die Werks-Objekte der IDE.
+{$DEFINE ZLIB_132}
+
+// Win64-Werks-Objekte heissen in 10.0-10.2 *.obj (zlib 1.2.8), ab 10.3 *.o. Der Fix
+// ersetzt ab 10.3 die *.o, in 10.0-10.2 legt er *.o neben die alten *.obj. Darum dort
+// nur ohne ZLIB_132 die *.obj nehmen, sonst liefe hier weiter zlib 1.2.8.
+{$IF ( CompilerVersion >= 30 ) AND ( CompilerVersion <= 32 ) AND NOT Defined( ZLIB_132 )} // 10 Seattle - 10.2 Tokyo
   {$DEFINE OBJ_EXTENSION_FOR_x64}
 {$IFEND}
 
+// W1028: zutil.o traegt zlibVersion ebenfalls, die Pascal-Version unten gewinnt gewollt.
+{$IF Defined( WIN64 ) AND ( CompilerVersion < 33 ) AND Defined( ZLIB_132 )}
+  {$WARN BAD_GLOBAL_SYMBOL OFF}
+{$IFEND}
 {$WARN UNSAFE_TYPE OFF}
 {$WARN UNSAFE_CODE OFF}
 
@@ -162,11 +173,19 @@ type
   Pinternal_state = ^internal_state;
 
 const
+{$IFDEF ZLIB_132}
+  ZLIB_VERSION: PAnsiChar = '1.3.2'; // do not localize
+  ZLIB_VERNUM = $1320;
+  ZLIB_VER_MAJOR = 1;
+  ZLIB_VER_MINOR = 3;
+  ZLIB_VER_REVSION = 2;
+{$ELSE}
   ZLIB_VERSION: PAnsiChar = '1.2.11'; // do not localize
   ZLIB_VERNUM = $12B0;
   ZLIB_VER_MAJOR = 1;
   ZLIB_VER_MINOR = 2;
   ZLIB_VER_REVSION = 11;
+{$ENDIF ZLIB_132}
   ZLIB_VER_SUBREVISION = 0;
 
 (*
@@ -336,7 +355,11 @@ const
                         (* basic functions *)
 {$IF ( CompilerVersion >= 23 )}
 function zlibVersion: PAnsiChar; {$IFDEF USE_CDECL}cdecl;{$ENDIF}
+// dcc64 10.0-10.2 verlinkt den String von zlibVersion in der 1.3.2-zutil.o falsch
+// (liefert 'need dictionary'), darum dort in Pascal.
+{$IF NOT ( Defined( WIN64 ) AND ( CompilerVersion < 33 ) AND Defined( ZLIB_132 ) )}
   external {$IFDEF POSIX} libzlib name _PU + 'zlibVersion'{$ENDIF};
+{$IFEND}
 {$IFEND}
 (* The application can compare zlibVersion and ZLIB_VERSION for consistency.
    If the first character differs, the library code actually used is not
@@ -2273,6 +2296,13 @@ implementation
 {$ENDIF WIN64}
 {$ENDIF}
 
+{$IF Defined( WIN64 ) AND ( CompilerVersion < 33 ) AND Defined( ZLIB_132 )}
+function zlibVersion: PAnsiChar; cdecl;
+begin
+  Result := ZLIB_VERSION;
+end;
+{$IFEND}
+
 function deflateInit(var strm: z_stream; level: Integer): Integer;
 begin
   Result := deflateInit_(strm, level,
@@ -2364,7 +2394,7 @@ const
 var
   zstream: TZStreamRec;
 begin
-{$IF Declared( Default )}
+{$IF Declared( Default ) AND ( CompilerVersion >= 21 )} // D2009: Default(T) auf Records clobbert EDI (KB)
   zstream := Default(TZStreamRec);
 {$ELSE}
   FillChar( zstream, SizeOf( TZStreamRec ), 0 );
@@ -2420,7 +2450,7 @@ var
   zstream: TZStreamRec;
   outSize,inSize: Integer;
 begin
-{$IF Declared( Default )}
+{$IF Declared( Default ) AND ( CompilerVersion >= 21 )} // D2009: Default(T) auf Records clobbert EDI (KB)
   zstream := Default(TZStreamRec);
 {$ELSE}
   FillChar( zstream, SizeOf( TZStreamRec ), 0 );
@@ -2464,7 +2494,7 @@ var
   zstream: TZStreamRec;
   inSize, outSize : Integer;
 begin
-{$IF Declared( Default )}
+{$IF Declared( Default ) AND ( CompilerVersion >= 21 )} // D2009: Default(T) auf Records clobbert EDI (KB)
   zstream := Default(TZStreamRec);
 {$ELSE}
   FillChar( zstream, SizeOf( TZStreamRec ), 0 );
@@ -2508,8 +2538,9 @@ procedure ZDecompress(const inBuffer: Pointer; inSize: Integer;
 var
   zstream: TZStreamRec;
   delta: Integer;
+  zresult: Integer;
 begin
-{$IF Declared( Default )}
+{$IF Declared( Default ) AND ( CompilerVersion >= 21 )} // D2009: Default(T) auf Records clobbert EDI (KB)
   zstream := Default(TZStreamRec);
 {$ELSE}
   FillChar( zstream, SizeOf( TZStreamRec ), 0 );
@@ -2519,6 +2550,8 @@ begin
 
   if outEstimate = 0 then outSize := delta
   else outSize := outEstimate;
+  if outSize = 0 then
+    outSize := 16;
 
   GetMem(outBuffer, outSize);
 
@@ -2531,17 +2564,31 @@ begin
     ZDecompressCheck(InflateInit(zstream));
 
     try
-      while ZDecompressCheckWithoutBufferError(inflate(zstream, Z_NO_FLUSH)) <> Z_STREAM_END do
-      begin
-        Inc(outSize, delta);
-        ReallocMem(outBuffer, outSize);
-        {$IF CompilerVersion < 23}
-        zstream.next_out := PByte( PAnsiChar(outBuffer) + zstream.total_out );
-        {$ELSE}
-        zstream.next_out := PByte(outBuffer) + zstream.total_out;
-        {$IFEND}
-        zstream.avail_out := delta;
-      end;
+      // RSP-39715: Z_BUF_ERROR bei leerem Input (abgeschnittene Daten) beendet die
+      // Schleife, statt den Puffer endlos zu vergroessern.
+      repeat
+        zresult := ZDecompressCheckWithoutBufferError(inflate(zstream, Z_NO_FLUSH));
+        if (zstream.avail_out = 0) and (zresult <> Z_STREAM_END) then
+        begin
+          Inc(outSize, delta);
+          ReallocMem(outBuffer, outSize);
+          {$IF CompilerVersion < 23}
+          zstream.next_out := PByte( PAnsiChar(outBuffer) + zstream.total_out );
+          {$ELSE}
+          zstream.next_out := PByte(outBuffer) + zstream.total_out;
+          {$IFEND}
+          zstream.avail_out := delta;
+        end
+        else if (zresult < 0) or ((zresult <> Z_STREAM_END) and (zstream.avail_in = 0)) then
+        begin
+{$IF Declared( SysUtils )}
+          raise EZDecompressionError.Create(string(_z_errmsg[2 - Z_BUF_ERROR]));
+{$ELSE}
+          zstream.total_out := 0; // ohne SysUtils: leeres Ergebnis als Fehlersignal
+          Break;
+{$IFEND}
+        end;
+      until zresult = Z_STREAM_END;
     finally
       ZDecompressCheck(inflateEnd(zstream));
     end;
@@ -2560,6 +2607,7 @@ procedure ZDecompress(const inBuffer: TBytes; out outBuffer: TBytes;
 var
   zstream: TZStreamRec;
   delta, inSize, outSize: Integer;
+  zresult: Integer;
 begin
   inSize := Length(inBuffer);
   {$IF Declared( SysUtils )}
@@ -2567,7 +2615,7 @@ begin
     raise EZDecompressionError.Create(string(_z_errmsg[2 - Z_BUF_ERROR]));
   {$IFEND}
 
-{$IF Declared( Default )}
+{$IF Declared( Default ) AND ( CompilerVersion >= 21 )} // D2009: Default(T) auf Records clobbert EDI (KB)
   zstream := Default(TZStreamRec);
 {$ELSE}
   FillChar( zstream, SizeOf( TZStreamRec ), 0 );
@@ -2592,17 +2640,30 @@ begin
     ZDecompressCheck(InflateInit(zstream));
 
     try
-      while ZDecompressCheckWithoutBufferError(inflate(zstream, Z_NO_FLUSH)) <> Z_STREAM_END do
-      begin
-        Inc(outSize, delta);
-        SetLength(outBuffer, outSize);
-        {$IF CompilerVersion < 23}
-        zstream.next_out := PByte( PAnsiChar(@outBuffer[0]) + zstream.total_out );        
-        {$ELSE}
-        zstream.next_out := PByte(@outBuffer[0]) + zstream.total_out;
-        {$IFEND}
-        zstream.avail_out := delta;
-      end;
+      // RSP-39715: abgeschnittene Daten beenden die Schleife (siehe Pointer-Variante)
+      repeat
+        zresult := ZDecompressCheckWithoutBufferError(inflate(zstream, Z_NO_FLUSH));
+        if (zstream.avail_out = 0) and (zresult <> Z_STREAM_END) then
+        begin
+          Inc(outSize, delta);
+          SetLength(outBuffer, outSize);
+          {$IF CompilerVersion < 23}
+          zstream.next_out := PByte( PAnsiChar(@outBuffer[0]) + zstream.total_out );
+          {$ELSE}
+          zstream.next_out := PByte(@outBuffer[0]) + zstream.total_out;
+          {$IFEND}
+          zstream.avail_out := delta;
+        end
+        else if (zresult < 0) or ((zresult <> Z_STREAM_END) and (zstream.avail_in = 0)) then
+        begin
+{$IF Declared( SysUtils )}
+          raise EZDecompressionError.Create(string(_z_errmsg[2 - Z_BUF_ERROR]));
+{$ELSE}
+          zstream.total_out := 0; // ohne SysUtils: leeres Ergebnis als Fehlersignal
+          Break;
+{$IFEND}
+        end;
+      until zresult = Z_STREAM_END;
     finally
       ZDecompressCheck(inflateEnd(zstream));
     end;
@@ -2661,7 +2722,7 @@ var
 begin
   SetLength(inBuffer, BufferSize);
   SetLength(outBuffer, BufferSize);
-{$IF Declared( Default )}
+{$IF Declared( Default ) AND ( CompilerVersion >= 21 )} // D2009: Default(T) auf Records clobbert EDI (KB)
   zstream := Default(TZStreamRec);
 {$ELSE}
   FillChar( zstream, SizeOf( TZStreamRec ), 0 );
@@ -2726,7 +2787,7 @@ var
 begin
   SetLength(inBuffer, BufferSize);
   SetLength(outBuffer, BufferSize);
-{$IF Declared( Default )}
+{$IF Declared( Default ) AND ( CompilerVersion >= 21 )} // D2009: Default(T) auf Records clobbert EDI (KB)
   zstream := Default(TZStreamRec);
 {$ELSE}
   FillChar( zstream, SizeOf( TZStreamRec ), 0 );
@@ -2749,12 +2810,13 @@ begin
           zstream.next_out := @outBuffer[0];
           zstream.avail_out := bufferSize;
 
-          ZDecompressCheckWithoutBufferError(inflate(zstream, Z_NO_FLUSH));
+          zresult := ZDecompressCheckWithoutBufferError(inflate(zstream, Z_NO_FLUSH));
 
           outSize := bufferSize - zstream.avail_out;
 
           outStream.Write(outBuffer, outSize);
-        until (zstream.avail_in = 0) and (zstream.avail_out > 0);
+          // Z_STREAM_END: Restbytes nach dem Stream-Ende nicht endlos erneut anbieten
+        until ((zresult = Z_STREAM_END) or (zresult < 0) or (zstream.avail_in = 0)) and (zstream.avail_out > 0);
 
         inSize := inStream.Read(inBuffer, bufferSize);
       end;
@@ -2766,6 +2828,13 @@ begin
         zresult := ZDecompressCheckWithoutBufferError(inflate(zstream, Z_FINISH));
 
         outSize := bufferSize - zstream.avail_out;
+        // RSP-35482: abgeschnittene Daten liefern Z_BUF_ERROR ohne Fortschritt
+        if (outSize = 0) and (zresult < 0) then
+{$IF Declared( SysUtils )}
+          raise EZDecompressionError.Create(string(_z_errmsg[2 - Z_BUF_ERROR]));
+{$ELSE}
+          Break;
+{$IFEND}
 
         outStream.Write(outBuffer, outSize);
       until (zresult = Z_STREAM_END) and (zstream.avail_out > 0);
@@ -3149,11 +3218,29 @@ begin
   Result := dest;
 end;
 
+// gzwrite (zlib >= 1.2.x)
+function memmove(dest, src: Pointer; count: size_t): Pointer; cdecl;
+begin
+  Move(src^, dest^, count);
+  Result := dest;
+end;
+
 {$IFNDEF Win64}
 procedure _llmod; cdecl;
 asm
   jmp System.@_llmod;
 end;
+
+{$IFNDEF USE_CDECL}
+
+procedure __llmod; cdecl;
+asm
+  jmp System.@_llmod;
+end;
+{$ENDIF USE_CDECL}
+{$IF ( CompilerVersion < 20 ) AND Defined( ZLIB_132 )}
+procedure crc32_z; external;
+{$IFEND}
 {$ENDIF Win64}
 
 {$IF ( CompilerVersion >= 20 )}
@@ -3170,14 +3257,25 @@ end;
 const
   szMSVCRT = 'MSVCRT.DLL';
 
+{$IFDEF GZIP} // errno referenzieren NUR gzread/gzwrite (gemessen ueber alle Saetze)
+{$IFDEF ZLIB_132}
+var
+  __errno: Integer;
+{$ELSE}
 function __errno(): Integer; cdecl; external szMSVCRT name '_errno';
+{$ENDIF ZLIB_132}
+{$ENDIF GZIP}
 function strlen(str: PAnsiChar): size_t; cdecl; external szMSVCRT;
 function vsnprintf(buffer: PAnsiChar; count: size_t; format: PAnsiChar; argptr:array of const): Integer; cdecl; external szMSVCRT name '_vsnprintf';
 function _snprintf(buf: Pointer; nzize: size_t; format: PAnsiChar; param: va_list): Integer; cdecl; external szMSVCRT;
+function snprintf(buf: Pointer; nzize: size_t; format: PAnsiChar): Integer; cdecl; varargs; external szMSVCRT name '_snprintf';
 function wcstombs(s:Pointer; const pwcs:Pointer; n:Integer):Integer; cdecl; external szMSVCRT;
 function open(const __path: PAnsiChar; __access: Integer; __permission: Integer): Integer; cdecl; external szMSVCRT name '_open';
 function _wopen(const __path: PChar; __access: Integer; __permission: Integer): Integer; cdecl; external szMSVCRT;
 function lseek(__handle: Integer; __offset: Integer; __fromwhere: Integer): Integer; cdecl; external szMSVCRT name '_lseek';
+function read(__handle: Integer; __buf: Pointer; __len: LongWord): Integer; cdecl; external szMSVCRT name '_read';
+function write(__handle: Integer; __buf: Pointer; __len: LongWord): Integer; cdecl; external szMSVCRT name '_write';
+function close(__handle: Integer): Integer; cdecl; external szMSVCRT name '_close';
 
 function memchr(s: Pointer; c: Integer; n: size_t): Pointer; cdecl; external szMSVCRT;
 function strerror(__errnum: Integer): PAnsiChar; cdecl; external szMSVCRT;
