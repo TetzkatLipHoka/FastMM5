@@ -8551,12 +8551,12 @@ begin
   if Assigned(OS_FLSAlloc) then
     Exit;
 
-  LKernel32Handle := Winapi.Windows.GetModuleHandle('kernel32.dll');
+  LKernel32Handle := GetModuleHandle('kernel32.dll');
   if LKernel32Handle = 0 then
     Exit;
-  LFLSAlloc := Winapi.Windows.GetProcAddress(LKernel32Handle, PAnsiChar('FlsAlloc'));
-  LFLSFree := Winapi.Windows.GetProcAddress(LKernel32Handle, PAnsiChar('FlsFree'));
-  LFLSSetValue := Winapi.Windows.GetProcAddress(LKernel32Handle, PAnsiChar('FlsSetValue'));
+  LFLSAlloc := GetProcAddress(LKernel32Handle, PAnsiChar('FlsAlloc'));
+  LFLSFree := GetProcAddress(LKernel32Handle, PAnsiChar('FlsFree'));
+  LFLSSetValue := GetProcAddress(LKernel32Handle, PAnsiChar('FlsSetValue'));
   if (LFLSAlloc = nil) or (LFLSFree = nil) or (LFLSSetValue = nil) then
     Exit;
 
@@ -8601,12 +8601,12 @@ begin
     Exit;
 
 {$ifndef PurePascal}
-  LTLSIndex := Winapi.Windows.TlsAlloc;
+  LTLSIndex := TlsAlloc;
   if LTLSIndex = CNoSmallBlockArenaAffinityTLSIndex then
     Exit;
   if LTLSIndex >= CTEBTLSSlotCount then
   begin
-    Winapi.Windows.TlsFree(LTLSIndex);
+    TlsFree(LTLSIndex);
     Exit;
   end;
   ReservedSmallBlockArenaAffinityTLSIndex := LTLSIndex;
@@ -8667,7 +8667,7 @@ begin
 
 {$ifndef PurePascal}
   if LTLSIndex <> CNoSmallBlockArenaAffinityTLSIndex then
-    Winapi.Windows.TlsFree(LTLSIndex);
+    TlsFree(LTLSIndex);
 {$endif}
 end;
 
@@ -8746,7 +8746,7 @@ begin
 
   {Storing the arena (in a threadvar) and setting the FLS value may change the last error code, which GetMem must
   preserve.}
-  LLastError := Winapi.Windows.GetLastError;
+  LLastError := GetLastError;
 
   {Store the arena of the thread.  The assembler versions of FastMM_GetMem keep it in the current TLS slot, but there
   may be none any more:  Affinity may have been switched off in the meantime (see SetSmallBlockArenaAffinityActive).}
@@ -8767,7 +8767,7 @@ begin
     if not (LArenaStored and OS_FLSSetValue(LFLSIndex, LPSmallBlockArena)) then
       AtomicDecrement(SmallBlockArenaThreadCounts[LArenaIndex]);
   end;
-  Winapi.Windows.SetLastError(LLastError);
+  SetLastError(LLastError);
 
   Result := FastMM_GetMem_GetSmallBlock(@LPSmallBlockArena[ASmallBlockTypeIndex]);
 end;
@@ -9070,11 +9070,11 @@ begin
       defined, which is normally for debugging, so the cost does not matter.)  The LLVM based compilers (for ARM64EC,
       from Delphi 13) read a threadvar through native thread local storage, which leaves the last error code alone.}
 {$ifndef LLVM}
-      LLastError := Winapi.Windows.GetLastError;
+      LLastError := GetLastError;
 {$endif}
       LPSmallBlockArena := SmallBlockArenaOfThread;
 {$ifndef LLVM}
-      Winapi.Windows.SetLastError(LLastError);
+      SetLastError(LLastError);
 {$endif}
       if LPSmallBlockArena <> nil then
         Result := FastMM_GetMem_GetSmallBlock(@LPSmallBlockArena[LSmallBlockTypeIndex])
