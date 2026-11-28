@@ -109,8 +109,9 @@ interface
 {$IFEND}
 
 // ZLIB_132 = die Unit bindet die zlib-1.3.2-Objekte aus dem Tsukiko-Fix ZLIB132.
-// Ohne installierten Fix abschalten, dann gelten die Werks-Objekte der IDE.
-{$DEFINE ZLIB_132}
+// Standard AUS: ohne installierten Fix gelten die Werks-Objekte der IDE. Mit Fix
+// hier einschalten oder ZLIB_132 im Projekt definieren (-DZLIB_132).
+{.$DEFINE ZLIB_132}
 
 // Win64-Werks-Objekte heissen in 10.0-10.2 *.obj (zlib 1.2.8), ab 10.3 *.o. Der Fix
 // ersetzt ab 10.3 die *.o, in 10.0-10.2 legt er *.o neben die alten *.obj. Darum dort
